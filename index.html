@@ -217,22 +217,30 @@ const portrait=innerHeight>innerWidth*1.05;const small=!portrait&&innerWidth*Mat
 const imgs=N.map(()=>null);let ready=0;
 function load(i){return new Promise(r=>{const im=new Image();im.decoding='async';im.src='a/'+N[i]+SUF+'.webp';im.onload=()=>{imgs[i]=im;ready++;r()};im.onerror=r})}
 const isV=im=>im&&im.tagName==='VIDEO';
-function upgrade(i){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.setAttribute('muted','');v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.disablePictureInPicture=true;
+const vids=N.map(()=>null);
+function upgrade(i){if(vids[i]||portrait)return;const v=document.createElement('video');
+ v.muted=true;v.playsInline=true;v.loop=true;v.preload='none';v.setAttribute('muted','');v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.disablePictureInPicture=true;
  Object.defineProperty(v,'naturalWidth',{get:()=>v.videoWidth});Object.defineProperty(v,'naturalHeight',{get:()=>v.videoHeight});
- v.src='a/'+N[i]+(portrait?'_vp':'_v')+'.mp4';
- v.addEventListener('loadeddata',()=>{v.currentTime=0.001});
- v.addEventListener('seeked',()=>{if(v.videoWidth)imgs[i]=v},{once:true});
+ v.src='a/'+N[i]+'_v.mp4';
+ v.addEventListener('loadeddata',()=>{if(v.videoWidth)imgs[i]=v;v.play().catch(()=>{})},{once:true});
  v.addEventListener('error',()=>{},{once:true});
- v.load()}
+ vids[i]=v}
+function ensure(i){if(i<0||i>4)return;if(!vids[i])upgrade(i);const v=vids[i];if(v&&v.preload!=='auto'){v.preload='auto';v.load()}}
+
+
+
+
+
+
 let W=0,H=0,D=1;
-function size(){D=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;[cv,fx].forEach(c=>{c.width=Math.round(W*D);c.height=Math.round(H*D)})}
+function size(){D=Math.min(devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;[cv,fx].forEach(c=>{c.width=Math.round(W*D);c.height=Math.round(H*D)})}
 size();addEventListener('resize',size);
 const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
 const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
 const sm=(a,b,v)=>ease(clamp((v-a)/(b-a)));
 function drawImg(i,a,t){ // t 0..1 inside this scene
  const im=imgs[i];if(!im||a<=0)return;
- if(isV(im)&&im.duration){const tt=clamp(t)*(im.duration-.05);if(!im.seeking&&Math.abs(im.currentTime-tt)>.02)im.currentTime=tt}
+ if(isV(im)){if(im.paused&&a>.4)im.play().catch(()=>{});const r=0.6+Math.min(3.4,Math.abs(vel)*14);if(Math.abs(im.playbackRate-r)>.08)im.playbackRate=r}
  const c=isV(im)?[1,1,0,0]:CAM[i],z=c[0]+(c[1]-c[0])*t;
  const cw=cv.width,ch=cv.height,ir=im.naturalWidth/im.naturalHeight,cr=cw/ch;
  let bw,bh;if(cr>ir){bw=cw;bh=cw/ir}else{bh=ch;bw=ch*ir}
@@ -255,14 +263,13 @@ const oc=document.createElement('canvas'),mk=document.createElement('canvas'),ed
 const mkc=mk.getContext('2d'),edc=ed.getContext('2d'),occ=oc.getContext('2d');
 const mI=mkc.createImageData(MW,MH),eI=edc.createImageData(MW,MH);
 function dissolve(i,a){
- if(oc.width!==cv.width||oc.height!==cv.height){oc.width=cv.width;oc.height=cv.height}
+ if(oc.width!==Math.round(cv.width/2)||oc.height!==Math.round(cv.height/2)){oc.width=Math.round(cv.width/2);oc.height=Math.round(cv.height/2)}
  occ.globalCompositeOperation='source-over';occ.globalAlpha=1;occ.clearRect(0,0,oc.width,oc.height);
  const sv=cx;
  // draw next scene into oc using same camera as drawImg (t=0)
  const im=imgs[i];if(!im)return;
  const c=isV(im)?[1,1,0,0]:CAM[i],z=c[0],cw=oc.width,ch=oc.height,ir=im.naturalWidth/im.naturalHeight,cr=cw/ch;let bw,bh;if(cr>ir){bw=cw;bh=cw/ir}else{bh=ch;bw=ch*ir}
  bw*=z*1.04;bh*=z*1.04;const f=portrait?[.5,FYP[i]]:F[i];let ox=cw/2-f[0]*bw+(c[2]*(-.5))*cw,oy=ch/2-f[1]*bh+(c[3]*(-.5))*ch;ox=clamp(ox,cw-bw,0);oy=clamp(oy,ch-bh,0);
- if(isV(im)&&im.duration&&!im.seeking&&im.currentTime>.03)im.currentTime=0;
  occ.drawImage(im,ox,oy,bw,bh);
  const th=a*1.25-.12,sw=.1;
  for(let p=0;p<MW*MH;p++){const d=(th-NZ[p])/sw;const al=clamp(d);const e=al>0&&al<1?Math.sin(al*3.1416):0;
@@ -270,11 +277,11 @@ function dissolve(i,a){
   eI.data[p*4]=255;eI.data[p*4+1]=Math.round(110+90*e);eI.data[p*4+2]=30;eI.data[p*4+3]=Math.min(255,e*360)}
  mkc.putImageData(mI,0,0);edc.putImageData(eI,0,0);
  occ.globalCompositeOperation='destination-in';occ.imageSmoothingQuality='high';occ.drawImage(mk,0,0,oc.width,oc.height);
- cx.globalAlpha=1;cx.drawImage(oc,0,0);
+ cx.globalAlpha=1;cx.drawImage(oc,0,0,cv.width,cv.height);
  cx.globalCompositeOperation='lighter';cx.globalAlpha=.9;cx.drawImage(ed,0,0,cv.width,cv.height);cx.globalCompositeOperation='source-over';cx.globalAlpha=1;
 }
 // sparks
-const P=[];const NP=small?46:90;
+const P=[];const NP=small?24:45;
 for(let i=0;i<NP;i++)P.push({x:Math.random(),y:Math.random(),s:Math.random()*1.8+.6,v:Math.random()*.06+.03,ph:Math.random()*6.28,w:Math.random()*.02+.005});
 let prog=0,tgt=0,vel=0,last=0,t0=performance.now();
 const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -290,6 +297,7 @@ function frame(now){
  // scenes: hold then cross-fade
  cx.fillStyle='#0c0b0a';cx.fillRect(0,0,cv.width,cv.height);
  const p=prog*5,idx=clamp(Math.floor(p),0,4);
+ if(!portrait){ensure(idx);ensure(idx+1)}
  for(let i=0;i<5;i++){
   const t=clamp((p-i));let a=0;SA[i]=0;
   if(i===idx)a=1;
@@ -333,7 +341,7 @@ function frame(now){
 document.querySelectorAll('[data-go]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const i=+a.dataset.go;const max=track.offsetHeight-innerHeight;scrollTo({top:max*(i+.35)/5,behavior:'smooth'})}));
 document.querySelectorAll('[data-demo]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();alert('Demo only. Ordering is not live in this preview.')}));
 // load first image, reveal, then the rest in order
-load(0).then(()=>{document.getElementById('load').style.opacity=0;setTimeout(()=>document.getElementById('load').remove(),600);requestAnimationFrame(frame);[1,2,3,4].reduce((p,i)=>p.then(()=>load(i)),Promise.resolve()).then(()=>[0,1,2,3,4].forEach((i,k)=>setTimeout(()=>upgrade(i),k*1200)))});
+load(0).then(()=>{document.getElementById('load').style.opacity=0;setTimeout(()=>document.getElementById('load').remove(),600);requestAnimationFrame(frame);[1,2,3,4].reduce((p,i)=>p.then(()=>load(i)),Promise.resolve())});
 })();
 </script>
 <nav id="bnav" aria-label="Sections"><button data-f="0" class="on">Home</button><button data-f="0.3">Menu</button><button data-f="0.55">Story</button><button id="frBtn" aria-haspopup="dialog">Franchise</button><button data-f="0.99">Contact</button></nav>
@@ -497,7 +505,6 @@ load(0).then(()=>{document.getElementById('load').style.opacity=0;setTimeout(()=
 /* bottom nav + franchise sheet */
 (function(){var bnav=document.getElementById('bnav'),btns=[...bnav.querySelectorAll('button[data-f]')];
 btns.forEach(function(b){b.addEventListener('click',function(){var max=document.getElementById('track').offsetHeight-innerHeight;scrollTo({top:max*(+b.dataset.f),behavior:'smooth'})})});
-/* franchise sheet: dialog behaviour, custom selects, inline validation */
 var frBg=document.getElementById('frBg'),frSheet=document.getElementById('frSheet'),
     frBtn=document.getElementById('frBtn'),frX=document.getElementById('frX'),
     frForm=document.getElementById('frForm'),frDone=document.getElementById('frDone'),
@@ -641,7 +648,7 @@ frSheet.addEventListener('keydown',function(e){
   if(e.shiftKey&&(document.activeElement===first||document.activeElement===frSheet)){e.preventDefault();last.focus()}
   else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
 });
-window.__bnavState=function(p){var k=p<.12?0:p<.45?1:p<.85?2:4;btns.forEach(function(b,i){b.classList.toggle('on',(i===0&&k===0)||(i===1&&k===1)||(i===2&&k===2)||(i===4&&k===4))})};
+window.__bnavState=function(p){var best=0,bd=9;btns.forEach(function(b,i){var f=b.dataset.f;if(f==null)return;var d=Math.abs(+f-p);if(d<bd){bd=d;best=i}});btns.forEach(function(b,i){b.classList.toggle('on',i===best)})};
 })();
 </script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}))</script>
