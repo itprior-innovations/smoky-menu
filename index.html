@@ -215,14 +215,19 @@ const sc=[...document.querySelectorAll('.sc')],ghost=document.getElementById('gh
 const dots=[...document.querySelectorAll('#rail i')],hint=document.getElementById('hint');
 const portrait=innerHeight>innerWidth*1.05;const small=!portrait&&innerWidth*Math.min(devicePixelRatio||1,2)<=1300;const SUF=portrait?'_p':small?'_s':'';
 const imgs=N.map(()=>null);let ready=0;
-function load(i){return new Promise(r=>{const im=new Image();im.decoding='async';im.src='a/'+N[i]+SUF+'.webp';im.onload=()=>{imgs[i]=im;ready++;r()};im.onerror=r})}
+const tried=N.map(()=>0);let lastOK=null;
+function load(i){return new Promise(r=>{const im=new Image();im.decoding='async';
+ im.onload=()=>{imgs[i]=im;ready++;r()};
+ im.onerror=()=>{if(!SUF){r();return}const im2=new Image();im2.decoding='async';im2.onload=()=>{imgs[i]=im2;ready++;r()};im2.onerror=()=>r();im2.src='a/'+N[i]+'.webp'};
+ im.src='a/'+N[i]+SUF+'.webp'})}
 const isV=im=>im&&im.tagName==='VIDEO';
 const vids=N.map(()=>null);
 function upgrade(i){if(vids[i]||portrait)return;const v=document.createElement('video');
  v.muted=true;v.playsInline=true;v.loop=true;v.preload='none';v.setAttribute('muted','');v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.disablePictureInPicture=true;
  Object.defineProperty(v,'naturalWidth',{get:()=>v.videoWidth});Object.defineProperty(v,'naturalHeight',{get:()=>v.videoHeight});
  v.src='a/'+N[i]+'_v.mp4';
- v.addEventListener('loadeddata',()=>{if(v.videoWidth)imgs[i]=v;v.play().catch(()=>{})},{once:true});
+ v.addEventListener('loadeddata',()=>{v.play().catch(()=>{})},{once:true});
+ v.addEventListener('playing',()=>{if(v.videoWidth&&v.readyState>=2)imgs[i]=v},{once:true});
  v.addEventListener('error',()=>{},{once:true});
  vids[i]=v}
 function ensure(i){if(i<0||i>4)return;if(!vids[i])upgrade(i);const v=vids[i];if(v&&v.preload!=='auto'){v.preload='auto';v.load()}}
@@ -239,7 +244,7 @@ const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
 const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
 const sm=(a,b,v)=>ease(clamp((v-a)/(b-a)));
 function drawImg(i,a,t){ // t 0..1 inside this scene
- const im=imgs[i];if(!im||a<=0)return;
+ const im=imgs[i]||lastOK;if(!im||a<=0)return;if(imgs[i])lastOK=imgs[i];
  if(isV(im)){if(im.paused&&a>.4)im.play().catch(()=>{});const r=0.6+Math.min(3.4,Math.abs(vel)*14);if(Math.abs(im.playbackRate-r)>.08)im.playbackRate=r}
  const c=isV(im)?[1,1,0,0]:CAM[i],z=c[0]+(c[1]-c[0])*t;
  const cw=cv.width,ch=cv.height,ir=im.naturalWidth/im.naturalHeight,cr=cw/ch;
@@ -298,6 +303,7 @@ function frame(now){
  cx.fillStyle='#0c0b0a';cx.fillRect(0,0,cv.width,cv.height);
  const p=prog*5,idx=clamp(Math.floor(p),0,4);
  if(!portrait){ensure(idx);ensure(idx+1)}
+ for(let k=0;k<5;k++){if(!imgs[k]&&!tried[k]){tried[k]=1;load(k)}}
  for(let i=0;i<5;i++){
   const t=clamp((p-i));let a=0;SA[i]=0;
   if(i===idx)a=1;
