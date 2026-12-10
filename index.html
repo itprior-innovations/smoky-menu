@@ -417,32 +417,80 @@ load(0).then(()=>{document.getElementById('load').style.opacity=0;setTimeout(()=
 <div class="done" id="frDone" tabindex="-1"><b>Got it.</b><p>The franchise team would reach out within 2 working days.<br>(This is a demo - no details were sent.)</p></div>
 </aside>
 <script>
-// sound design: Satie bed + per-scene ambience that follows the scroll (fire crackle, sizzle, shave, rustle). Off until tapped.
-(function(){const b=document.getElementById('snd');let a,on=false,t,actx,gains=[],started=false;
-const SC=['amb_fire','amb_sizzle','amb_shave','amb_rustle','amb_sizzle'];
-const LV=[.9,.72,.6,.5,.85], BED=.16;
-function fade(to,ms){clearInterval(t);const s=a.volume,st=Date.now();t=setInterval(function(){const k=Math.min(1,(Date.now()-st)/ms);a.volume=s+(to-s)*k;if(k>=1){clearInterval(t);if(!to)a.pause()}},40)}
-async function ambStart(){
- actx=actx||new (window.AudioContext||window.webkitAudioContext)();
- if(actx.state==='suspended')await actx.resume();
- if(started)return;started=true;
- const bufs=await Promise.all(SC.concat(['amb_rest']).map(n=>fetch('a/'+n+'.mp3').then(r=>r.arrayBuffer()).then(ab=>actx.decodeAudioData(ab))));
- bufs.forEach((buf,i)=>{const src=actx.createBufferSource();src.buffer=buf;src.loop=true;
-  const g=actx.createGain();g.gain.value=0;src.connect(g).connect(actx.destination);src.start();gains.push(g)});
- (function mix(){requestAnimationFrame(mix);if(!actx)return;
-  const sc=window.__sc||[0,0,0,0,0],now=actx.currentTime;
-  for(let i=0;i<5;i++)gains[i].gain.setTargetAtTime(on?sc[i]*LV[i]:0,now,.3);
-  gains[5].gain.setTargetAtTime(on?BED:0,now,.5)})();
-}
-window.__ambState=function(){return {ctx:actx?actx.state:'none',on:on,g:gains.map(g=>+g.gain.value.toFixed(3)),sc:window.__sc}};
-b.addEventListener('click',()=>{
- if(!a){a=new Audio('a/music.mp3');a.loop=true;a.preload='auto';a.volume=0}
- on=!on;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',on?'Sound on':'Sound off');
- if(on){a.play().then(()=>fade(.4,1500)).catch(()=>{});ambStart().catch(()=>{})}
- else{fade(0,700);if(actx)gains.forEach(g=>g.gain.setTargetAtTime(0,actx.currentTime,.25))}
-});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(a&&on)a.pause();if(actx&&actx.state==='running')actx.suspend()}
- else{if(a&&on)a.play().catch(()=>{});if(actx&&actx.state==='suspended'&&on)actx.resume()}});
+/* sound: one music bed, scene ambience 15 dB under it, seamless loop, fade in/out */
+(function () {
+  const b = document.getElementById('snd');
+  if (!b || b.__sd) return; b.__sd = 1;
+  const SC = ['amb_fire', 'amb_sizzle', 'amb_shave', 'amb_rustle'];
+  const MUSIC = 0.45;      // music bed gain
+  const AMB_DB = -15;      // ambience sits this far under the music
+  const XF_M = 1.2, XF_A = 0.25;
+  let actx = null, on = false, built = false, building = false, master = null, mg = null, ms = null;
+  const ag = [], as = [];
+  const rms = buf => {
+    let s = 0, n = 0;
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i += 8) { s += d[i] * d[i]; n++; } }
+    return Math.sqrt(s / n) || 1e-9;
+  };
+  function loopBuf(buf, xfSec) {
+    const sr = buf.sampleRate, nch = buf.numberOfChannels, n = buf.length, thr = 0.001;
+    let a = 0, z = n - 1;
+    outer: for (let i = 0; i < n; i++) { for (let c = 0; c < nch; c++) if (Math.abs(buf.getChannelData(c)[i]) > thr) { a = i; break outer; } }
+    outer2: for (let i = n - 1; i >= 0; i--) { for (let c = 0; c < nch; c++) if (Math.abs(buf.getChannelData(c)[i]) > thr) { z = i; break outer2; } }
+    const pad = Math.round(sr * 0.01);
+    a = Math.max(0, a - pad); z = Math.min(n - 1, z + pad);
+    const len = z - a + 1;
+    let xf = Math.min(Math.round(sr * xfSec), Math.floor(len * 0.25));
+    if (len - xf < sr) { a = 0; z = n - 1; xf = 0; }
+    const out = actx.createBuffer(nch, Math.max(1, len - xf), sr);
+    for (let c = 0; c < nch; c++) {
+      const s = buf.getChannelData(c), d = out.getChannelData(c);
+      for (let i = 0; i < len - xf; i++) d[i] = s[a + i];
+      for (let i = 0; i < xf; i++) { const k = i / xf; d[i] = s[a + i] * k + s[z - xf + i] * (1 - k); }
+    }
+    out.__trim = { startSec: +(a / sr).toFixed(3), endSec: +(z / sr).toFixed(3), xf: xf };
+    return out;
+  }
+  async function build() {
+    if (built || building) return; building = true;
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') await actx.resume();
+    const files = ['music'].concat(SC);
+    const bufs = await Promise.all(files.map(n => fetch('a/' + n + '.mp3').then(r => r.arrayBuffer()).then(ab => actx.decodeAudioData(ab))));
+    const mb = loopBuf(bufs[0], XF_M);
+    const mr = rms(mb);
+    master = actx.createGain(); master.gain.value = 0; master.connect(actx.destination);
+    mg = actx.createGain(); mg.gain.value = MUSIC; mg.connect(master);
+    ms = actx.createBufferSource(); ms.buffer = mb; ms.loop = true; ms.connect(mg); ms.start(0);
+    for (let i = 1; i < bufs.length; i++) {
+      const ab = loopBuf(bufs[i], XF_A);
+      const g = actx.createGain(); g.gain.value = 0; g.connect(master);
+      const s = actx.createBufferSource(); s.buffer = ab; s.loop = true; s.connect(g); s.start(0);
+      const ar = rms(ab);
+      ag.push({ g, ar, level: MUSIC * (mr / ar) * Math.pow(10, AMB_DB / 20), trim: ab.__trim });
+      as.push(s);
+    }
+    built = true; building = false;
+    (function mix() { requestAnimationFrame(mix); if (!actx) return; const sc = window.__sc || [0, 0, 0, 0, 0], now = actx.currentTime;
+      for (let i = 0; i < ag.length; i++) ag[i].g.gain.setTargetAtTime(on ? sc[i] * ag[i].level : 0, now, 0.35); })();
+    window.__sdState = function () {
+      const mdb = 20 * Math.log10(mr * MUSIC);
+      return { sources: 1 + as.length, musicDb: +mdb.toFixed(1),
+        ambDb: ag.map(a => +(20 * Math.log10(a.ar * a.level)).toFixed(1)),
+        belowMusicDb: ag.map(a => +(20 * Math.log10(a.ar * a.level) - mdb).toFixed(1)),
+        ambLevels: ag.map(a => +a.level.toFixed(4)), trims: ag.map(a => a.trim), musicTrim: mb.__trim,
+        musicEnds: { first: +mb.getChannelData(0)[0].toFixed(5), last: +mb.getChannelData(0)[mb.length - 1].toFixed(5), lenSec: +(mb.length / mb.sampleRate).toFixed(2) },
+        ctx: actx.state, on, master: master ? +master.gain.value.toFixed(3) : null };
+    };
+  }
+  function ramp(to, sec) { if (!master) return; const t = actx.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(to, t + sec); }
+  async function up(first) { on = true; b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); b.setAttribute('aria-label', 'Sound on');
+    await build(); if (actx.state === 'suspended') await actx.resume(); ramp(1, first ? 2 : 1); }
+  function down(sec) { on = false; b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'Sound off'); ramp(0, sec);
+    const c = actx; setTimeout(() => { if (c && !on && c.state === 'running') c.suspend(); }, sec * 1000 + 150); }
+  b.addEventListener('click', () => { if (on) down(1); else up(!built); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (on) down(1); } else if (on) up(false); });
+  addEventListener('pagehide', () => { if (on) ramp(0, 1); });
 })();
 </script>
 <script>
